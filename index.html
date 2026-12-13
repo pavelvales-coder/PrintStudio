@@ -36,7 +36,6 @@
           <canvas id="cvBefore"></canvas>
           <canvas id="cvAfter"></canvas>
           <svg id="guides" class="guides" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <rect x="0" y="10" width="100" height="75" class="g-band"/>
             <line x1="0" y1="10" x2="100" y2="10"/>
             <line x1="0" y1="85" x2="100" y2="85" class="g-dash"/>
             <line x1="0" y1="90" x2="100" y2="90" class="g-dash"/>
@@ -71,7 +70,7 @@
         <fieldset>
           <legend>Úprava</legend>
           <label class="check"><input id="fWhite" type="checkbox"> Bílý model <small>(plné odžloutnutí)</small></label>
-          <label class="check"><input id="fGray" type="checkbox"> Šedé pozadí <small id="grayNote">(maska ISNet – připravuje se)</small></label>
+          <label class="check"><input id="fGray" type="checkbox"> Šedé pozadí <small id="grayNote">(poprvé stáhne ~62 MB)</small></label>
           <label class="range">Jas šedé <output id="oGray">170</output>
             <input id="fGrayLevel" type="range" min="140" max="220" step="1" value="170"></label>
           <label class="range">Expozice navíc <output id="oEv">0,0 EV</output>

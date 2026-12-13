@@ -21,8 +21,9 @@
     grayNote: $('grayNote'),
   };
 
-  // Šedé pozadí (ISNet) přijde ve fázi 2
-  const GRAY_AVAILABLE = false;
+  // Šedé pozadí: maska ISNet v samostatném workeru
+  const GRAY_AVAILABLE = true;
+  const MASK_N = 1024;
 
   // ---------- předvolby ----------
   const defaultPrefs = { material: '', white: false, gray: false, grayLevel: 170, guides: true };
@@ -129,7 +130,95 @@
       worker.postMessage({ id, ...payload }, [payload.src]);
     });
   }
-  const workerOpts = (s) => ({ ev: s.ev, white: s.white, gray: s.gray, grayLevel: s.grayLevel, mask: null });
+  function workerOpts(p, s, img) {
+    const o = { ev: s.ev, white: s.white, gray: false, grayLevel: s.grayLevel };
+    if (s.gray && p.mask) {
+      const W = img.naturalWidth, H = img.naturalHeight;
+      const r = cropRect(W, H, s);
+      Object.assign(o, {
+        gray: true, mask8: p.mask, maskSize: MASK_N,
+        maskCrop: { x: r.sx / W, y: r.sy / H, w: r.side / W, h: r.side / H },
+        // σ 1,5 px v rozlišení fotky → přepočet na výstup
+        maskSigma: Math.max(0.6, (1.5 * EXPORT_N) / r.side),
+      });
+    }
+    return o;
+  }
+
+  // ---------- maska popředí (ISNet) ----------
+  let maskWorker = null;
+  let maskSeq = 0;
+  const maskJobs = new Map();
+  let maskIdleTimer = 0;
+  let modelReady = false;
+  const MB = (b) => (b / 1e6).toFixed(0);
+
+  function getMaskWorker() {
+    clearTimeout(maskIdleTimer);
+    if (maskWorker) return maskWorker;
+    maskWorker = new Worker('mask-worker.js');
+    maskWorker.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.type === 'download') { setTransient(`Stahuji model pro šedé pozadí: ${MB(m.loaded)} / ${MB(m.total)} MB`); return; }
+      if (m.type === 'download-done') { setTransient(m.cached ? 'Načítám model z paměti telefonu…' : 'Model stažen, připravuji…'); return; }
+      const j = maskJobs.get(m.id);
+      if (!j) return;
+      if (m.type === 'progress') { setTransient('Počítám masku modelu…'); return; }
+      maskJobs.delete(m.id);
+      if (m.type === 'error') j.reject(new Error(m.message)); else { modelReady = true; j.resolve(m); }
+      scheduleMaskIdle();
+    };
+    maskWorker.onerror = (e) => {
+      for (const j of maskJobs.values()) j.reject(new Error('Výpočet masky selhal (málo paměti?)'));
+      maskJobs.clear();
+      try { maskWorker.terminate(); } catch (_) {}
+      maskWorker = null; modelReady = false;
+      e.preventDefault && e.preventDefault();
+    };
+    return maskWorker;
+  }
+  // po minutě nečinnosti worker ukončit → uvolní se ~0,5 GB paměti
+  function scheduleMaskIdle() {
+    clearTimeout(maskIdleTimer);
+    maskIdleTimer = setTimeout(() => {
+      if (maskWorker && !maskJobs.size) { maskWorker.terminate(); maskWorker = null; modelReady = false; }
+    }, 60000);
+  }
+  function maskJob(payload, transfer) {
+    const w = getMaskWorker();
+    const id = ++maskSeq;
+    return new Promise((resolve, reject) => {
+      maskJobs.set(id, { resolve, reject });
+      w.postMessage({ id, ...payload }, transfer || []);
+    });
+  }
+
+  /** Vrátí masku fotky (Uint8 1024×1024 přes celý snímek), spočítá ji jen jednou. */
+  function getMask(p) {
+    if (p.mask) return Promise.resolve(p.mask);
+    if (p.maskPromise) return p.maskPromise;
+    p.maskPromise = (async () => {
+      let h, own = false;
+      if (selImage && selImage.photoId === p.id) h = selImage;
+      else { h = await loadImage(p.file); own = true; }
+      let buf;
+      try {
+        const c = makeCanvas(MASK_N);
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(h.img, 0, 0, MASK_N, MASK_N); // jako rembg: celá fotka roztažená na 1024×1024
+        buf = ctx.getImageData(0, 0, MASK_N, MASK_N).data.buffer;
+        freeCanvas(c);
+      } finally { if (own) releaseImage(h); }
+      const t0 = performance.now();
+      const res = await maskJob({ type: 'mask', rgba: buf }, [buf]);
+      p.mask = new Uint8Array(res.mask);
+      setTransient(`Maska hotová (${((performance.now() - t0) / 1000).toFixed(1)} s).`);
+      return p.mask;
+    })();
+    p.maskPromise.catch(() => {}).finally(() => { p.maskPromise = null; });
+    return p.maskPromise;
+  }
 
   // ---------- nahrávání ----------
   el.fileInput.addEventListener('change', () => { addFiles(el.fileInput.files); el.fileInput.value = ''; });
@@ -244,7 +333,6 @@
     el.guides.style.display = prefs.guides ? '' : 'none';
     el.fGrayLevel.disabled = !GRAY_AVAILABLE || !el.fGray.checked;
     el.fGray.disabled = !GRAY_AVAILABLE;
-    el.grayNote.hidden = GRAY_AVAILABLE;
     if (p) el.fname.textContent = fileName(p.s);
   }
 
@@ -311,16 +399,28 @@
         el.cvAfter.width = el.cvAfter.height = PREVIEW_N;
         el.cvAfter.getContext('2d').drawImage(el.cvBefore, 0, 0);
       }
+      const needMask = s.gray && !p.mask;
       const { buf, M } = sourcePixels(h.img, s, PREVIEW_N);
-      const res = await runJob({ src: buf, S: M, N: PREVIEW_N, opts: workerOpts(s), encode: false },
+      const res = await runJob({ src: buf, S: M, N: PREVIEW_N, opts: workerOpts(p, s, h.img), encode: false },
         (pr) => { if (gen === previewGen) el.busy.textContent = `Počítám… ${Math.round(pr * 100)} %`; });
       if (gen !== previewGen) return;
       const img = new ImageData(new Uint8ClampedArray(res.rgba), res.N, res.N);
       el.cvAfter.width = el.cvAfter.height = res.N;
       el.cvAfter.getContext('2d').putImageData(img, 0, 0);
       lastStats = { photoId: p.id, ...res.stats };
-      showStats(p, res.stats, 'náhled');
+      showStats(p, res.stats, needMask ? 'náhled bez šedého pozadí' : 'náhled');
       el.busy.hidden = true;
+      if (needMask) {
+        el.busy.hidden = false;
+        el.busy.textContent = 'Maska…';
+        try {
+          await getMask(p);
+        } catch (err) {
+          if (gen === previewGen) { el.busy.hidden = true; setTransient('Maska se nepovedla: ' + err.message); }
+          return;
+        }
+        if (gen === previewGen) schedulePreview(0);
+      }
     } catch (err) {
       if (gen === previewGen) { el.busy.hidden = true; setStatus('Chyba: ' + err.message); }
     }
@@ -335,6 +435,7 @@
       `Pozadí: ${fmt3(st.bgIn)} → ${fmt3(st.bgOut)} · zisky R/G/B ${gains} · expozice ×${czNum(st.exposure, 2)}`,
       `Přepal (bílá 255): ${czNum(st.clippedPct, 2)} %${warn} · aspoň 1 kanál 255: ${czNum(st.channelClipPct, 2)} %`,
     ];
+    if (st.gray) lines.push(`Šedé pozadí: roh ${st.gray.bg} → ${p.s.grayLevel} (k = ${czNum(st.gray.k, 3)})`);
     setStatus(lines.join('\n'));
   }
 
@@ -366,13 +467,15 @@
   async function exportPhoto(p, onProgress) {
     const key = JSON.stringify(p.s);
     if (p.exportCache && p.exportCache.key === key) return p.exportCache.blob;
+    if (p.s.gray) await getMask(p);
     let h, own = false;
     if (selImage && selImage.photoId === p.id) h = selImage;
     else { h = await loadImage(p.file); own = true; }
     try {
       const { buf, M } = sourcePixels(h.img, p.s, EXPORT_N);
+      const opts = workerOpts(p, p.s, h.img);
       if (own) { releaseImage(h); h = null; }
-      const res = await runJob({ src: buf, S: M, N: EXPORT_N, opts: workerOpts(p.s), encode: true, quality: JPEG_Q }, onProgress);
+      const res = await runJob({ src: buf, S: M, N: EXPORT_N, opts, encode: true, quality: JPEG_Q }, onProgress);
       const blob = new Blob([res.jpeg], { type: 'image/jpeg' });
       p.exportCache = { key, blob, stats: res.stats };
       return blob;
@@ -478,6 +581,7 @@
     const p = cur();
     if (!p) return;
     if (p.thumbUrl) URL.revokeObjectURL(p.thumbUrl);
+    p.mask = null;
     if (selImage && selImage.photoId === p.id) { releaseImage(selImage); selImage = null; }
     photos.splice(selIdx, 1);
     lastStats = null;

@@ -207,12 +207,33 @@
     return sum.map((s) => s / n);
   }
 
+  /** Maska (Uint8 ms×ms přes celou fotku) → výřez N×N Float32 0–1, bilineárně + Gauss. */
+  function buildMask(mask8, ms, crop, N, sigma, ws) {
+    const out = ws.f;
+    for (let y = 0; y < N; y++) {
+      const my = (crop.y + ((y + 0.5) / N) * crop.h) * ms - 0.5;
+      let y0 = Math.floor(my), fy = my - y0;
+      let y1 = y0 + 1;
+      if (y0 < 0) { y0 = 0; fy = 0; } if (y1 > ms - 1) y1 = ms - 1; if (y0 > ms - 1) y0 = ms - 1;
+      for (let x = 0; x < N; x++) {
+        const mx = (crop.x + ((x + 0.5) / N) * crop.w) * ms - 0.5;
+        let x0 = Math.floor(mx), fx = mx - x0;
+        let x1 = x0 + 1;
+        if (x0 < 0) { x0 = 0; fx = 0; } if (x1 > ms - 1) x1 = ms - 1; if (x0 > ms - 1) x0 = ms - 1;
+        const a = mask8[y0 * ms + x0], b = mask8[y0 * ms + x1];
+        const c = mask8[y1 * ms + x0], d = mask8[y1 * ms + x1];
+        out[y * N + x] = ((a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy) / 255;
+      }
+    }
+    return gaussBlur(out, N, N, sigma, ws.a, ws.b);
+  }
+
   // ---------- hlavní funkce ----------
   /**
    * @param {Uint8ClampedArray|Uint8Array} rgba  vstup S×S
    * @param {number} S  strana vstupu
    * @param {number} N  strana výstupu (2048 pro export)
-   * @param {object} o  {ev, white, gray, grayLevel, mask (Float32Array N×N|null)}
+   * @param {object} o  {ev, white, gray, grayLevel, mask8 (Uint8 ms×ms), maskSize, maskCrop {x,y,w,h v 0–1}}
    * @param {function} progress  volitelně (0–1)
    */
   function processImage(rgba, S, N, o, progress) {
@@ -313,13 +334,13 @@
       progress(0.85 + 0.04 * (c + 1));
     }
 
-    // Šedé pozadí (pokud je k dispozici maska)
+    // Šedé pozadí: výstup = m·A + (1−m)·A·k, k = Jas šedé / jas levého horního rohu
     let grayInfo = null;
-    if (o.gray && o.mask && o.mask.length === N * N) {
+    if (o.gray && o.mask8 && o.maskCrop) {
+      const M = buildMask(o.mask8, o.maskSize, o.maskCrop, N, o.maskSigma || Math.max(0.6, 1.5 * scaleR), ws);
       const lt = cornerMean(outs, N, true);
       const bgL = (lt[0] + lt[1] + lt[2]) / 3;
       const k = (+o.grayLevel || 170) / Math.max(bgL, 1);
-      const M = o.mask;
       for (let c = 0; c < 3; c++) {
         const ch = outs[c];
         for (let i = 0; i < ch.length; i++) {
@@ -328,7 +349,7 @@
           ch[i] = v > 255 ? 255 : Math.round(v);
         }
       }
-      grayInfo = { bg: bgL, k };
+      grayInfo = { bg: Math.round(bgL), k };
     }
 
     // výstup RGBA + statistiky
