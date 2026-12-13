@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PrintStudio – úprava fotek výtisků</title>
+  <meta name="theme-color" content="#1f1f1f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="PrintStudio">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>PrintStudio <span class="sub">Úprava fotek výtisků</span></h1>
+    <button id="btnZip" class="primary" disabled>Zpracovat a uložit vše (ZIP)</button>
+  </header>
+
+  <main>
+    <section class="load">
+      <label id="drop" class="drop">
+        <input id="fileInput" type="file" accept="image/*,.heic,.heif" multiple>
+        <span class="drop-title">Nahraj fotky z iPhonu</span>
+        <span class="drop-sub">JPEG nebo HEIC, víc najednou · klepni nebo přetáhni</span>
+      </label>
+      <div id="thumbs" class="thumbs" role="listbox" aria-label="Nahrané fotky"></div>
+    </section>
+
+    <section id="editor" class="editor" hidden>
+      <div class="viewer-wrap">
+        <div id="viewer" class="viewer">
+          <canvas id="cvBefore"></canvas>
+          <canvas id="cvAfter"></canvas>
+          <svg id="guides" class="guides" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <rect x="0" y="10" width="100" height="75" class="g-band"/>
+            <line x1="0" y1="10" x2="100" y2="10"/>
+            <line x1="0" y1="85" x2="100" y2="85" class="g-dash"/>
+            <line x1="0" y1="90" x2="100" y2="90" class="g-dash"/>
+            <line x1="50" y1="0" x2="50" y2="100" class="g-dash"/>
+          </svg>
+          <div id="divider" class="divider" role="slider" aria-label="Porovnání před a po" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+            <span class="knob">◀ ▶</span>
+          </div>
+          <span class="tag tag-l">Před</span><span class="tag tag-r">Po</span>
+          <div id="busy" class="busy" hidden></div>
+        </div>
+      </div>
+
+      <form id="panel" class="panel" autocomplete="off" onsubmit="return false">
+        <fieldset>
+          <legend>Popis</legend>
+          <label>Datum <input id="fDate" type="date"></label>
+          <label>Model <input id="fModel" type="text" placeholder="např. betlem-hvezda"></label>
+          <label>Materiál <input id="fMaterial" type="text" placeholder="např. pla-zlata" list="materials"></label>
+          <datalist id="materials"><option value="PLA"><option value="PETG"><option value="PLA Silk"><option value="PLA Matte"></datalist>
+          <label>Úhel
+            <select id="fAngle">
+              <option value="celni">čelní</option>
+              <option value="3-4">3/4</option>
+              <option value="detail">detail</option>
+              <option value="nadhled">nadhled</option>
+            </select>
+          </label>
+          <p class="fname" id="fname"></p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Úprava</legend>
+          <label class="check"><input id="fWhite" type="checkbox"> Bílý model <small>(plné odžloutnutí)</small></label>
+          <label class="check"><input id="fGray" type="checkbox"> Šedé pozadí <small id="grayNote">(maska ISNet – připravuje se)</small></label>
+          <label class="range">Jas šedé <output id="oGray">170</output>
+            <input id="fGrayLevel" type="range" min="140" max="220" step="1" value="170"></label>
+          <label class="range">Expozice navíc <output id="oEv">0,0 EV</output>
+            <input id="fEv" type="range" min="-1" max="1" step="0.1" value="0"></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Ořez 1:1</legend>
+          <label class="range">Velikost <output id="oSize">100 %</output>
+            <input id="fSize" type="range" min="50" max="100" step="1" value="100"></label>
+          <label class="range">Posun vodorovně <output id="oOffX">0,00</output>
+            <input id="fOffX" type="range" min="-1" max="1" step="0.01" value="0"></label>
+          <label class="range">Posun svisle <output id="oOffY">0,00</output>
+            <input id="fOffY" type="range" min="-1" max="1" step="0.01" value="0"></label>
+          <label class="check"><input id="fGuides" type="checkbox" checked> Vodítka kompozice</label>
+        </fieldset>
+
+        <div class="actions">
+          <button id="btnSave" class="primary" type="button">Uložit JPEG</button>
+          <button id="btnApplyAll" type="button">Stejné nastavení na všechny</button>
+          <button id="btnRemove" class="danger" type="button">Odebrat fotku</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <footer id="status" class="status" aria-live="polite">Nahraj fotky a začni.</footer>
+
+  <script src="vendor/exifr.lite.umd.js"></script>
+  <script src="vendor/jszip.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
